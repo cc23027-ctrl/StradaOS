@@ -35,6 +35,7 @@ public class Elm {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
 
     private BluetoothSocket bt;
+    private ElmBluetooth.Link btLink;   // SPP o BLE (ElmBluetooth)
     private Socket tcp;
     private UsbSerial usb;
     private InputStream in;
@@ -95,42 +96,11 @@ public class Elm {
             int c = hp.lastIndexOf(':');
             openTcp(hp.substring(0, c), Integer.parseInt(hp.substring(c + 1)));
         } else if (addr.startsWith("bt:")) {
-            BluetoothAdapter a = BluetoothAdapter.getDefaultAdapter();
-            if (a == null) throw new IOException("Este equipo no tiene Bluetooth");
-            if (!a.isEnabled()) throw new IOException("El Bluetooth está apagado");
-            BluetoothDevice d = a.getRemoteDevice(addr.substring(3));
-            try { a.cancelDiscovery(); } catch (Throwable ignored) { }
-            IOException last = null;
-            // los clones del ELM327 a veces solo aceptan la conexión insegura, otros solo el canal 1 por reflexión
-            for (int i = 0; i < 3 && bt == null; i++) {
-                BluetoothSocket s = null;
-                Runnable limit = null;
-                Obd.beat();
-                try {
-                    if (i == 0) s = d.createInsecureRfcommSocketToServiceRecord(SPP);
-                    else if (i == 1) s = d.createRfcommSocketToServiceRecord(SPP);
-                    else s = (BluetoothSocket) d.getClass().getMethod("createRfcommSocket", int.class).invoke(d, 1);
-                    // 2.54: connect() no tiene límite de tiempo y al volver del reposo a veces no termina nunca: se corta
-                    // cerrando el socket desde otro hilo, que es la única forma
-                    final BluetoothSocket fs = s;
-                    limit = new Runnable() { public void run() {
-                        Obd.log("el Bluetooth no contestó en " + Obd.BT_LIMIT_MS / 1000 + " s: se corta el intento");
-                        Obd.aside(new Runnable() { public void run() { try { fs.close(); } catch (Throwable ignored) { } } });
-                    } };
-                    Obd.aux().postDelayed(limit, Obd.BT_LIMIT_MS);
-                    s.connect();
-                    Obd.aux().removeCallbacks(limit);
-                    limit = null;
-                    bt = s;
-                } catch (Throwable t) {
-                    if (limit != null) Obd.aux().removeCallbacks(limit);
-                    try { if (s != null) s.close(); } catch (Throwable ignored) { }
-                    last = t instanceof IOException ? (IOException) t : new IOException(t.toString());
-                }
-            }
-            if (bt == null) throw last != null ? last : new IOException("No se pudo conectar");
-            in = bt.getInputStream();
-            out = bt.getOutputStream();
+            // SPP (clásico) o BLE según el tipo del equipo: ver ElmBluetooth
+            ElmBluetooth.Link link = ElmBluetooth.open(Obd.ctx(), addr.substring(3));
+            btLink = link;
+            in = link.in;
+            out = link.out;
         } else if (addr.startsWith("usb:")) {
             openUsb(addr);
         } else {
@@ -666,6 +636,8 @@ public class Elm {
 
     void close() {
         try { if (bt != null) bt.close(); } catch (Throwable ignored) { }
+        try { if (btLink != null) btLink.close(); } catch (Throwable ignored) { }
+        btLink = null;
         try { if (tcp != null) tcp.close(); } catch (Throwable ignored) { }
         try { if (usb != null) usb.close(); } catch (Throwable ignored) { }
         bt = null; tcp = null; usb = null; in = null; out = null; demo = null;

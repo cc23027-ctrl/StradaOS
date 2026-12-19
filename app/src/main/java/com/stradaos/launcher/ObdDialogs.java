@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -178,13 +179,20 @@ class ObdDialogs {
                 showFound(true);
             } else if (BluetoothDevice.ACTION_BOND_STATE_CHANGED.equals(act) && d != null && pairing != null && d.getAddress().equals(pairing.getAddress())) {
                 if (d.getBondState() == BluetoothDevice.BOND_BONDED) {
+                    ObdPairing.end();
                     toast(I18n.t("Emparejado") + ": " + name(d));
                     pairing = null;
                     stopDiscovery();
                     choose("bt:" + d.getAddress(), name(d));
                 } else if (d.getBondState() == BluetoothDevice.BOND_NONE) {
-                    pairing = null;
-                    toast("No se pudo emparejar. Prueba con la clave 1234 o 0000.");
+                    if (ObdPairing.nextPin()) {
+                        toast("El adaptador rechazó la clave. Probando " + ObdPairing.currentPin());
+                        ObdPairing.createBond(d);
+                    } else {
+                        ObdPairing.end();
+                        pairing = null;
+                        toast("El adaptador no acepta 1234, 0000 ni 6789. Déjalo en modo emparejamiento o empareja el adaptador en Ajustes con su clave.");
+                    }
                 }
             }
         }};
@@ -226,12 +234,17 @@ class ObdDialogs {
         if (labels.length > 0) b.setItems(labels, new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) {
             BluetoothDevice dev = list.get(w);
             if (dev.getBondState() == BluetoothDevice.BOND_BONDED) { stopDiscovery(); choose("bt:" + dev.getAddress(), name(dev)); return; }
+            // ELM BLE (o dual) sin emparejar: se conecta directo, sin emparejar, como hace Car Scanner
+            if (Build.VERSION.SDK_INT >= 18 && dev.getType() != BluetoothDevice.DEVICE_TYPE_CLASSIC) {
+                stopDiscovery(); choose("bt:" + dev.getAddress(), name(dev)); return;
+            }
             pairing = dev;
             try { BluetoothAdapter.getDefaultAdapter().cancelDiscovery(); } catch (Throwable ignored) { }
-            boolean ok = false;
-            try { ok = (Boolean) dev.getClass().getMethod("createBond").invoke(dev); } catch (Throwable ignored) { }   // API 19 (en 4.x por reflexión)
-            if (ok) toast("Emparejando… si pide clave, escribe 1234 o 0000");
+            ObdPairing.begin(a, dev.getAddress());          // responde al PIN que pide el adaptador (1234, 0000, 6789)
+            boolean ok = ObdPairing.createBond(dev);
+            if (ok) toast("Emparejando con el adaptador…");
             else {
+                ObdPairing.end();
                 pairing = null;
                 toast("Emparéjalo en los ajustes de Bluetooth del equipo");
                 try { a.startActivity(new android.content.Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)); } catch (Throwable ignored) { }
