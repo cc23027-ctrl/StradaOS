@@ -2612,6 +2612,7 @@ public class Main extends Activity {
             else { topOilTv.setText(I18n.t("Aceite: " + fmtDist(l))); topOilTv.setTextColor(l < iv * 0.1f ? RED : TEXT); }
         }
         if (oilValTv == null) return;
+        if (Obd.COOLANT.has()) { renderCoolantStrip(); return; }   // franja de abajo: refrigerante del escáner
         if (!oilOn()) {
             oilValTv.setText(I18n.t("Configurar"));
             oilValTv.setTextColor(MUTED);
@@ -2634,6 +2635,24 @@ public class Main extends Activity {
             lp.width = Math.max((int) (2 * s), (int) (oilBarBg.getWidth() * used));
             oilBar.setLayoutParams(lp);
             oilBar.setBackground(round(used >= 0.9f ? RED : 0xFF2DBE6C, 2));
+        }});
+    }
+
+    /** Franja de abajo de la pantalla principal: temperatura del refrigerante (sustituye al aceite mientras haya dato). */
+    private void renderCoolantStrip() {
+        if (oilValTv == null || oilBarBg == null || oilBar == null) return;
+        oilLblTv.setText(I18n.t("Refrigerante"));
+        oilIc.setImageBitmap(asset("ic/thermostat.png"));
+        final float v = Obd.COOLANT.value;
+        oilValTv.setText(Math.round(v) + " °C");
+        oilValTv.setTextColor(v >= 100 ? RED : TEXT);
+        oilBarBg.setVisibility(View.VISIBLE);
+        final float used = Math.max(0, Math.min(1, (v - 40f) / 70f));   // 40 °C = vacía, 110 °C = llena
+        oilBarBg.post(new Runnable() { public void run() {
+            ViewGroup.LayoutParams lp = oilBar.getLayoutParams();
+            lp.width = Math.max((int) (2 * s), (int) (oilBarBg.getWidth() * used));
+            oilBar.setLayoutParams(lp);
+            oilBar.setBackground(round(v >= 100 ? RED : 0xFF2DBE6C, 2));
         }});
     }
 
@@ -20187,6 +20206,7 @@ public class Main extends Activity {
     /** Alertas graves: abren el panel aunque se esté en otra cosa (una vez por alerta); también avisa a las ventanas. */
     private final Obd.Listener obdWatch = new Obd.Listener() { public void onObd() {
         if (obdDlg != null) obdDlg.onObd();
+        if (oilHome && oilValTv != null && Obd.COOLANT.has()) renderCoolantStrip();
         try { odoFromObd(); } catch (Throwable ignored) { }
         if (speedFromObd || !Float.isNaN(obdKmh())) showSpeed();   // velocímetro del inicio con la velocidad del escáner
         showRpm();

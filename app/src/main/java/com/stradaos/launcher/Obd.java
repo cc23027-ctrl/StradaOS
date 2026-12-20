@@ -180,6 +180,7 @@ public class Obd {
         String full() { return has() ? text() + (dunit().length() > 0 ? " " + dunit() : "") : "—"; }
     }
 
+    private static int coolantSkip;
     static final Sensor COOLANT = new Sensor("coolant", "Refrigerante", "°C", 0x05, true, 0, 130).high(100, 106).hold(3);
     static final Sensor VOLT = new Sensor("volt", "Batería", "V", -1, true, 10, 16).low(12.6f, 11.8f).high(15.2f, 15.8f).hold(15);
     static final Sensor RPM = new Sensor("rpm", "RPM", "rpm", 0x0C, true, 0, 7000).high(5200, 6000).hold(2);
@@ -983,7 +984,11 @@ public class Obd {
             String r = elm.cmd("ATRV", 1500).replace("V", "");
             try { return Float.parseFloat(r); } catch (Throwable e) { return null; }
         }
-        if (!elm.supports(s.pid)) return null;
+        if (!elm.supports(s.pid)) {
+            // El refrigerante se intenta aunque el auto no lo anuncie en su lista de PIDs (algunos no lo reflejan).
+            // Es lento si no existe, así que solo cada 8 vueltas.
+            if (s != COOLANT || coolantSkip++ % 8 != 0) return null;
+        }
         return decode(s.pid, elm.pid(s.pid));
     }
 
