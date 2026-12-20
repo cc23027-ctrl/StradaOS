@@ -43,6 +43,8 @@ public class Obd {
         boolean oneDecimal;
         float[] def;
         float value = Float.NaN;
+        /** Vueltas seguidas sin dato (para no insistir en un PID que el auto no contesta). */
+        int misses;
         int level = OK;
         long badSince;
         /** Cuántas lecturas van: la pantalla redibuja la tarjeta solo cuando cambia. */
@@ -180,7 +182,7 @@ public class Obd {
         String full() { return has() ? text() + (dunit().length() > 0 ? " " + dunit() : "") : "—"; }
     }
 
-    private static int coolantSkip;
+    private static boolean voltLogged;
     static final Sensor COOLANT = new Sensor("coolant", "Refrigerante", "°C", 0x05, true, 0, 130).high(100, 106).hold(3);
     static final Sensor VOLT = new Sensor("volt", "Batería", "V", -1, true, 10, 16).low(12.6f, 11.8f).high(15.2f, 15.8f).hold(15);
     static final Sensor RPM = new Sensor("rpm", "RPM", "rpm", 0x0C, true, 0, 7000).high(5200, 6000).hold(2);
@@ -984,15 +986,26 @@ public class Obd {
                 byte[] b = elm.pid(0x42);
                 if (b != null && b.length >= 2) return ((b[0] & 0xFF) * 256 + (b[1] & 0xFF)) / 1000f;
             }
-            String r = elm.cmd("ATRV", 1500).replace("V", "");
-            try { return Float.parseFloat(r); } catch (Throwable e) { return null; }
+            String r = elm.cmd("ATRV", 1500).replace("V", "").trim();
+            try { return Float.parseFloat(r); } catch (Throwable e) {
+                if (!voltLogged) { voltLogged = true; log("batería: el escáner respondió «" + r + "» a ATRV (no es un voltaje)"); }
+                return null;
+            }
         }
         if (!elm.supports(s.pid)) {
-            // El refrigerante se intenta aunque el auto no lo anuncie en su lista de PIDs (algunos no lo reflejan).
-            // Es lento si no existe, así que solo cada 8 vueltas.
-            if (s != COOLANT || coolantSkip++ % 8 != 0) return null;
+            // Los datos rápidos se piden aunque el auto no los anuncie en su lista de PIDs (algunos no lo reflejan bien).
+            // Si ya fallaron 3 veces seguidas, se reintentan solo cada 8 vueltas para no frenar al resto.
+            if (!s.fast) return null;
+            if (s.misses >= 3 && s.misses++ % 8 != 0) return null;
         }
-        return decode(s.pid, elm.pid(s.pid));
+        Float v = decode(s.pid, elm.pid(s.pid));
+        if (v == null) {
+            s.misses++;
+            if (s.misses == 20) log(s.label + ": el auto no contesta a ese dato (PID " + String.format(Locale.US, "%02X", s.pid) + ")");
+        } else {
+            s.misses = 0;
+        }
+        return v;
     }
 
     /** Valor de un PID del modo 01 a partir de sus bytes de datos (ver {@link Elm#value}). */
