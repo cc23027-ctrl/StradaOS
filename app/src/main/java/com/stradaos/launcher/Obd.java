@@ -904,6 +904,9 @@ public class Obd {
         for (int i = 0; i < pids.length; i++) {
             byte[] b = r.get(pids[i]);
             Float v = b != null ? decode(pids[i], b) : null;
+            // El auto contestó la consulta agrupada pero dejó fuera este dato (a veces le pasa al primero, como el
+            // refrigerante). Se pide solo, igual que los demás datos de a uno, en vez de quedarse sin valor.
+            if (v == null) v = read(group.get(i));
             if (v != null) { group.get(i).push(v); got++; }
         }
         return got;
